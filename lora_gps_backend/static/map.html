@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPS LoRa — Giám sát bản đồ</title>
+
+  <!-- Leaflet (tải về local: đặt leaflet.js + leaflet.css vào static/) -->
+  <!-- Nếu chưa có file local, dùng CDN tạm thời để test -->
+  <link
+    rel="stylesheet"
+    href="/static/leaflet.css"
+    onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'"
+  />
+
+  <style>
+    /* ── Reset & Base ────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0d1117;
+      --panel:     #161b22;
+      --border:    #30363d;
+      --text:      #e6edf3;
+      --text-muted:#8b949e;
+      --accent:    #58a6ff;
+      --green:     #3fb950;
+      --red:       #f85149;
+      --yellow:    #d29922;
+      --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+      --font-ui:   'Segoe UI', system-ui, sans-serif;
+      --panel-w:   320px;
+    }
+
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-ui); }
+
+    /* ── Layout ─────────────────────────────────── */
+    #app { display: flex; height: 100vh; overflow: hidden; }
+
+    /* ── Sidebar ─────────────────────────────────── */
+    #sidebar {
+      width: var(--panel-w);
+      min-width: var(--panel-w);
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    #sidebar-header {
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #sidebar-header h1 {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #sidebar-header h1 .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: .3; }
+    }
+
+    /* ── Stats Grid ─────────────────────────────── */
+    #stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stat-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+    }
+
+    .stat-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+    .stat-value { font-size: 22px; font-weight: 700; font-family: var(--font-mono); }
+    .stat-value.green { color: var(--green); }
+    .stat-value.red   { color: var(--red); }
+    .stat-value.blue  { color: var(--accent); }
+    .stat-value.yellow{ color: var(--yellow); }
+
+    /* ── Latest packet ──────────────────────────── */
+    #latest-panel {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #latest-panel .section-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    #latest-info {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.7;
+      color: var(--text);
+    }
+
+    #latest-info .key   { color: var(--text-muted); }
+    #latest-info .val   { color: var(--text); }
+    #latest-info .val.ok  { color: var(--green); }
+    #latest-info .val.err { color: var(--red); }
+
+    /* ── Controls ───────────────────────────────── */
+    #controls {
+      padding: 12px 16px;
+      display: flex;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    button {
+      flex: 1;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background .15s, border-color .15s;
+    }
+
+    button:hover { background: var(--border); border-color: var(--accent); }
+    button.active { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; }
+
+    /* ── Log list ───────────────────────────────── */
+    #log-header {
+      padding: 10px 16px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    #log-header .section-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--text-muted);
+    }
+
+    #log-count {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      background: var(--border);
+      border-radius: 10px;
+      padding: 1px 7px;
+    }
+
+    #log-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 8px 8px;
+    }
+
+    #log-list::-webkit-scrollbar { width: 4px; }
+    #log-list::-webkit-scrollbar-track { background: transparent; }
+    #log-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .log-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 6px;
+      margin-bottom: 3px;
+      cursor: pointer;
+      transition: background .1s;
+      border: 1px solid transparent;
+    }
+
+    .log-item:hover { background: var(--border); }
+    .log-item.selected { background: #1c2333; border-color: var(--accent); }
+
+    .log-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      margin-top: 4px;
+      flex-shrink: 0;
+    }
+
+    .log-dot.valid   { background: var(--accent); }
+    .log-dot.nolock  { background: var(--red); }
+
+    .log-body { flex: 1; min-width: 0; }
+    .log-time { font-size: 10px; color: var(--text-muted); font-family: var(--font-mono); }
+    .log-coord { font-size: 11px; font-family: var(--font-mono); color: var(--text); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .log-meta  { font-size: 10px; color: var(--text-muted); margin-top: 1px; }
+
+    /* ── Map ────────────────────────────────────── */
+    #map-container { flex: 1; position: relative; }
+    #map { width: 100%; height: 100%; }
+
+    /* Map overlay info */
+    #map-overlay {
+      position: absolute;
+      top: 12px; right: 12px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .overlay-chip {
+      background: rgba(13,17,23,.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      pointer-events: auto;
+    }
+
+    .overlay-chip span { color: var(--text); font-weight: 600; }
+
+    /* Status bar */
+    #status-bar {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      z-index: 1000;
+      background: rgba(13,17,23,.9);
+      backdrop-filter: blur(6px);
+      border-top: 1px solid var(--border);
+      padding: 5px 14px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    #status-bar .status-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulse 1.5s infinite;
+    }
+
+    #status-bar .status-dot.offline { background: var(--red); animation: none; }
+
+    /* Leaflet popup custom */
+    .leaflet-popup-content-wrapper {
+      background: var(--panel) !important;
+      color: var(--text) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 8px !important;
+      box-shadow: 0 4px 20px rgba(0,0,0,.5) !important;
+    }
+    .leaflet-popup-tip { background: var(--panel) !important; }
+    .leaflet-popup-content { font-family: var(--font-mono); font-size: 12px; line-height: 1.7; min-width: 200px; }
+    .popup-title { font-size: 13px; font-weight: 700; margin-bottom: 6px; color: var(--accent); }
+    .popup-row   { display: flex; justify-content: space-between; gap: 16px; }
+    .popup-key   { color: var(--text-muted); }
+    .popup-val   { color: var(--text); font-weight: 600; }
+    .popup-val.ok  { color: var(--green); }
+    .popup-val.err { color: var(--red); }
+
+    /* Leaflet tile layer dark filter */
+    .leaflet-tile { filter: brightness(.85) saturate(.8) hue-rotate(180deg) invert(1); }
+  </style>
+</head>
+
+<body>
+<div id="app">
+
+  <!-- ══ Sidebar ══════════════════════════════════════════════════ -->
+  <div id="sidebar">
+    <div id="sidebar-header">
+      <h1><div class="dot"></div>GPS LoRa Monitor</h1>
+    </div>
+
+    <!-- Stats -->
+    <div id="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Tổng gói</div>
+        <div class="stat-value blue" id="s-total">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">GPS lock</div>
+        <div class="stat-value green" id="s-valid">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Mất tín hiệu</div>
+        <div class="stat-value red" id="s-nolock">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Vệ tinh TB</div>
+        <div class="stat-value yellow" id="s-sats">—</div>
+      </div>
+    </div>
+
+    <!-- Latest packet -->
+    <div id="latest-panel">
+      <div class="section-title">Gói mới nhất</div>
+      <div id="latest-info">
+        <span class="key">Đang chờ dữ liệu...</span>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div id="controls">
+      <button id="btn-follow" class="active" onclick="toggleFollow()">📍 Theo dõi</button>
+      <button id="btn-path" class="active" onclick="togglePath()">〰 Đường đi</button>
+      <button onclick="clearMap()">🗑 Xóa</button>
+    </div>
+
+    <!-- Log list -->
+    <div id="log-header">
+      <div class="section-title">Lịch sử</div>
+      <div id="log-count">0</div>
+    </div>
+    <div id="log-list"></div>
+  </div>
+
+  <!-- ══ Map ══════════════════════════════════════════════════════ -->
+  <div id="map-container">
+    <div id="map"></div>
+
+    <!-- Overlay chips -->
+    <div id="map-overlay">
+      <div class="overlay-chip">
+        RSSI <span id="ov-rssi">—</span> dBm &nbsp;|&nbsp; SNR <span id="ov-snr">—</span> dB
+      </div>
+      <div class="overlay-chip">
+        Tốc độ <span id="ov-speed">—</span> km/h
+      </div>
+    </div>
+
+    <!-- Status bar -->
+    <div id="status-bar">
+      <div class="status-dot" id="status-dot"></div>
+      <span id="status-text">Đang kết nối...</span>
+      <span style="margin-left:auto;">Cập nhật: <span id="last-update">—</span></span>
+    </div>
+  </div>
+</div>
+
+<!-- Leaflet JS -->
+<script
+  src="/static/leaflet.js"
+  onerror="
+    var s=document.createElement('script');
+    s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    document.head.appendChild(s);
+  "
+></script>
+
+<script>
+// ── Map init ──────────────────────────────────────────────────────────────────
+const DEFAULT_CENTER = [21.0285, 105.8542]; // Hà Nội
+const DEFAULT_ZOOM   = 15;
+
+const map = L.map("map", {
+  center: DEFAULT_CENTER,
+  zoom:   DEFAULT_ZOOM,
+  zoomControl: true,
+});
+
+// Tile layer offline (fallback sang OSM nếu không có tiles local)
+const offlineTile = L.tileLayer("/tiles/{z}/{x}/{y}.png", {
+  attribution: "Offline tiles",
+  maxZoom: 18,
+  tileSize: 256,
+  errorTileUrl: "",
+});
+
+const onlineTile = L.tileLayer(
+  "https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=vi",
+  { attribution: "© Google Maps", maxZoom: 20, subdomains: [] }
+);
+
+// Thử offline trước, nếu không load được dùng online
+offlineTile.addTo(map);
+offlineTile.on("tileerror", function() {
+  if (!map.hasLayer(onlineTile)) {
+    map.addLayer(onlineTile);
+    map.removeLayer(offlineTile);
+    console.info("[Tiles] Không tìm thấy tile offline — dùng OpenStreetMap");
+  }
+});
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let knownIds   = new Set();   // packet_id đã hiển thị
+let allEvents  = [];
+let markers    = {};
+let polyline   = L.polyline([], { color: "#58a6ff", weight: 2.5, opacity: .7 }).addTo(map);
+let followMode = true;
+let showPath   = true;
+
+// ── Icon factory ──────────────────────────────────────────────────────────────
+function makeIcon(valid) {
+  const color  = valid ? "#58a6ff" : "#f85149";
+  const border = valid ? "#1f6feb" : "#da3633";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14">
+    <circle cx="7" cy="7" r="5.5" fill="${color}" stroke="${border}" stroke-width="1.5"/>
+  </svg>`;
+  return L.divIcon({
+    html: svg,
+    className: "",
+    iconSize: [14, 14],
+    iconAnchor: [7, 7],
+    popupAnchor: [0, -10],
+  });
+}
+
+function makeIconLarge(valid) {
+  const color  = valid ? "#58a6ff" : "#f85149";
+  const border = valid ? "#1f6feb" : "#da3633";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+    <circle cx="10" cy="10" r="8" fill="${color}" stroke="${border}" stroke-width="2"/>
+    <circle cx="10" cy="10" r="3" fill="white" opacity=".9"/>
+  </svg>`;
+  return L.divIcon({
+    html: svg,
+    className: "",
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+    popupAnchor: [0, -12],
+  });
+}
+
+// ── Popup builder ─────────────────────────────────────────────────────────────
+function buildPopup(ev) {
+  const validLabel = ev.valid
+    ? `<span class="popup-val ok">✓ Lock (${ev.sats} vệ tinh)</span>`
+    : `<span class="popup-val err">✗ Chưa lock</span>`;
+  const rssiLabel = ev.rssi != null
+    ? `<span class="popup-val">${ev.rssi} dBm</span>`
+    : `<span class="popup-val">—</span>`;
+  return `
+    <div class="popup-title">#${ev.packet_id} — ${ev.timestamp}</div>
+    <div class="popup-row"><span class="popup-key">GPS</span>${validLabel}</div>
+    <div class="popup-row"><span class="popup-key">Tọa độ</span><span class="popup-val">${ev.lat.toFixed(6)}, ${ev.lng.toFixed(6)}</span></div>
+    <div class="popup-row"><span class="popup-key">Tốc độ</span><span class="popup-val">${ev.speed.toFixed(1)} km/h</span></div>
+    <div class="popup-row"><span class="popup-key">RSSI</span>${rssiLabel}</div>
+    <div class="popup-row"><span class="popup-key">SNR</span><span class="popup-val">${ev.snr != null ? ev.snr + " dB" : "—"}</span></div>
+  `;
+}
+
+// ── Add event to map ──────────────────────────────────────────────────────────
+function addEventToMap(ev, isLatest) {
+  if (ev.valid && (ev.lat !== 0 || ev.lng !== 0)) {
+    const latlng = [ev.lat, ev.lng];
+    const icon   = isLatest ? makeIconLarge(ev.valid) : makeIcon(ev.valid);
+    const marker = L.marker(latlng, { icon }).addTo(map);
+    marker.bindPopup(buildPopup(ev));
+    markers[ev.packet_id] = marker;
+
+    // Update polyline
+    if (showPath) {
+      polyline.addLatLng(latlng);
+    }
+
+    if (followMode && isLatest) {
+      map.panTo(latlng, { animate: true, duration: .8 });
+    }
+  }
+}
+
+// ── Update latest packet info ─────────────────────────────────────────────────
+function updateLatest(ev) {
+  const validStr = ev.valid
+    ? `<span class="val ok">GPS LOCK ✓</span>`
+    : `<span class="val err">GPS NO LOCK ✗</span>`;
+
+  document.getElementById("latest-info").innerHTML = `
+    <div><span class="key">Gói #</span> <span class="val">${ev.packet_id}</span></div>
+    <div><span class="key">Thời gian  </span> <span class="val">${ev.timestamp}</span></div>
+    <div><span class="key">Trạng thái </span> ${validStr}</div>
+    <div><span class="key">Lat / Lng  </span> <span class="val">${ev.lat.toFixed(6)}, ${ev.lng.toFixed(6)}</span></div>
+    <div><span class="key">Tốc độ     </span> <span class="val">${ev.speed.toFixed(1)} km/h</span></div>
+    <div><span class="key">Vệ tinh    </span> <span class="val">${ev.sats}</span></div>
+    <div><span class="key">RSSI       </span> <span class="val">${ev.rssi != null ? ev.rssi + " dBm" : "—"}</span></div>
+  `;
+
+  // Overlay
+  document.getElementById("ov-rssi").textContent  = ev.rssi  != null ? ev.rssi  : "—";
+  document.getElementById("ov-snr").textContent   = ev.snr   != null ? ev.snr   : "—";
+  document.getElementById("ov-speed").textContent = ev.speed != null ? ev.speed.toFixed(1) : "—";
+}
+
+// ── Log list item ─────────────────────────────────────────────────────────────
+let selectedLogId = null;
+
+function addLogItem(ev) {
+  const list = document.getElementById("log-list");
+  const div  = document.createElement("div");
+  div.className = "log-item";
+  div.id = `log-item-${ev.packet_id}`;
+  div.innerHTML = `
+    <div class="log-dot ${ev.valid ? "valid" : "nolock"}"></div>
+    <div class="log-body">
+      <div class="log-time">#${ev.packet_id} — ${ev.timestamp.slice(11)}</div>
+      <div class="log-coord">${ev.valid ? `${ev.lat.toFixed(5)}, ${ev.lng.toFixed(5)}` : "No GPS lock"}</div>
+      <div class="log-meta">${ev.sats} sats &nbsp;·&nbsp; ${ev.speed.toFixed(1)} km/h${ev.rssi != null ? " &nbsp;·&nbsp; " + ev.rssi + " dBm" : ""}</div>
+    </div>
+  `;
+  div.onclick = () => selectLogItem(ev);
+  list.insertBefore(div, list.firstChild); // Mới nhất lên đầu
+}
+
+function selectLogItem(ev) {
+  if (selectedLogId !== null) {
+    const prev = document.getElementById(`log-item-${selectedLogId}`);
+    if (prev) prev.classList.remove("selected");
+    // Reset icon
+    if (markers[selectedLogId]) {
+      markers[selectedLogId].setIcon(makeIcon(ev.valid));
+    }
+  }
+  selectedLogId = ev.packet_id;
+  const el = document.getElementById(`log-item-${ev.packet_id}`);
+  if (el) el.classList.add("selected");
+
+  if (markers[ev.packet_id]) {
+    markers[ev.packet_id].setIcon(makeIconLarge(ev.valid));
+    markers[ev.packet_id].openPopup();
+    map.panTo([ev.lat, ev.lng], { animate: true });
+  }
+}
+
+// ── Stats update ──────────────────────────────────────────────────────────────
+function updateStats(data) {
+  const total  = data.length;
+  const valid  = data.filter(e => e.valid).length;
+  const nolock = total - valid;
+  const sats   = valid > 0
+    ? Math.round(data.filter(e => e.valid).reduce((s, e) => s + e.sats, 0) / valid)
+    : null;
+
+  document.getElementById("s-total").textContent  = total;
+  document.getElementById("s-valid").textContent  = valid;
+  document.getElementById("s-nolock").textContent = nolock;
+  document.getElementById("s-sats").textContent   = sats !== null ? sats : "—";
+  document.getElementById("log-count").textContent = total;
+}
+
+// ── Fetch & process ───────────────────────────────────────────────────────────
+let lastKnownTotal = 0;
+
+async function fetchEvents() {
+  try {
+    const res  = await fetch("/events");
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+
+    // Đồng bộ set knownIds nếu server reset
+    if (data.length < lastKnownTotal) {
+      knownIds.clear();
+      allEvents = [];
+      // Xóa markers cũ
+      Object.values(markers).forEach(m => map.removeLayer(m));
+      markers  = {};
+      polyline.setLatLngs([]);
+      document.getElementById("log-list").innerHTML = "";
+    }
+    lastKnownTotal = data.length;
+
+    // Chỉ xử lý event mới
+    const newEvents = data.filter(e => !knownIds.has(e.packet_id));
+    newEvents.forEach((ev, idx) => {
+      const isLatest = (idx === newEvents.length - 1);
+      knownIds.add(ev.packet_id);
+      allEvents.push(ev);
+      addEventToMap(ev, isLatest);
+      addLogItem(ev);
+    });
+
+    if (newEvents.length > 0) {
+      const latest = newEvents[newEvents.length - 1];
+      updateLatest(latest);
+      // Downgrade previous "latest" icon
+      if (newEvents.length > 1 && markers[newEvents[newEvents.length - 2].packet_id]) {
+        const prevEv = newEvents[newEvents.length - 2];
+        markers[prevEv.packet_id].setIcon(makeIcon(prevEv.valid));
+      }
+    }
+
+    updateStats(allEvents);
+
+    // Status
+    setOnline(true);
+    document.getElementById("last-update").textContent =
+      new Date().toLocaleTimeString("vi-VN");
+
+  } catch (err) {
+    setOnline(false);
+    console.warn("[fetch] Lỗi:", err.message);
+  }
+}
+
+// ── Status indicator ──────────────────────────────────────────────────────────
+let onlineState = null;
+function setOnline(online) {
+  if (onlineState === online) return;
+  onlineState = online;
+  const dot  = document.getElementById("status-dot");
+  const text = document.getElementById("status-text");
+  if (online) {
+    dot.classList.remove("offline");
+    text.textContent = "Đang nhận dữ liệu";
+  } else {
+    dot.classList.add("offline");
+    text.textContent = "Mất kết nối với server";
+  }
+}
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+function toggleFollow() {
+  followMode = !followMode;
+  const btn = document.getElementById("btn-follow");
+  btn.classList.toggle("active", followMode);
+}
+
+function togglePath() {
+  showPath = !showPath;
+  const btn = document.getElementById("btn-path");
+  btn.classList.toggle("active", showPath);
+  if (showPath) {
+    // Vẽ lại từ allEvents
+    const latlngs = allEvents.filter(e => e.valid).map(e => [e.lat, e.lng]);
+    polyline.setLatLngs(latlngs);
+  } else {
+    polyline.setLatLngs([]);
+  }
+}
+
+function clearMap() {
+  if (!confirm("Xóa tất cả điểm trên bản đồ?")) return;
+  Object.values(markers).forEach(m => map.removeLayer(m));
+  markers  = {};
+  polyline.setLatLngs([]);
+  knownIds.clear();
+  allEvents = [];
+  lastKnownTotal = 0;
+  document.getElementById("log-list").innerHTML = "";
+  document.getElementById("s-total").textContent  = "0";
+  document.getElementById("s-valid").textContent  = "0";
+  document.getElementById("s-nolock").textContent = "0";
+  document.getElementById("s-sats").textContent   = "—";
+  document.getElementById("log-count").textContent = "0";
+  document.getElementById("latest-info").innerHTML =
+    '<span class="key">Đang chờ dữ liệu...</span>';
+}
+
+// ── Start polling ─────────────────────────────────────────────────────────────
+fetchEvents();
+setInterval(fetchEvents, 4000);
+</script>
+</body>
+</html>
