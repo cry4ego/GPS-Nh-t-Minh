@@ -1,88 +1,199 @@
-# Hệ thống giám sát GPS LoRa - Backend & Bản đồ Offline
+#  Hệ thống Giám sát GPS LoRa
 
-## 1. Tổng quan hệ thống
-Hệ thống gồm:
-- **Node phát (ESP32 + GPS + LoRa):** gửi tọa độ định kỳ và cảnh báo nguy hiểm qua sóng LoRa.
-- **Node thu (ESP32 + LoRa + Laptop):** nhận dữ liệu LoRa, chuyển tiếp qua Serial cho laptop.
-- **Backend trên laptop:** đọc Serial, lưu log, cung cấp web server hiển thị bản đồ offline.
+Hệ thống theo dõi vị trí thời gian thực sử dụng ESP32 + LoRa + GPS, hiển thị trên bản đồ qua trình duyệt web. Hoạt động hoàn toàn không cần Internet (nếu có tile offline).
 
-Toàn bộ hoạt động **không cần Internet**.
+---
 
-## 2. Yêu cầu chức năng Backend
+##  Kiến trúc hệ thống
+[Node ESP32 + GPS NEO-M8U]
+│  LoRa 433MHz (SF9, BW125, CR4/7)
+▼
+[Gateway ESP32 + LoRa]
+│  USB Serial (115200 baud)
+▼
+[Laptop — Python Backend]
+│  Flask Web Server
+▼
+[Trình duyệt — Bản đồ Leaflet]
 
-### 2.1. Nhận dữ liệu từ Gateway
-- Kết nối với ESP32 gateway qua **cổng Serial USB** (baud 115200).
-- Nhận các gói tin dạng văn bản: `<LEVEL>,<lat>,<lng>,<alt>`
-  - `LEVEL = 0`: log định kỳ (bình thường)
-  - `LEVEL = 2`: cảnh báo nguy hiểm (nút nhấn)
-- Dữ liệu đến theo thời gian thực.
+---
 
-### 2.2. Ghi log lịch sử
-- Mỗi gói tin được ghi ngay vào file **`log.csv`** với các cột: `timestamp, level, latitude, longitude, altitude`.
-- File CSV cho phép xem lại hành trình, phân tích sau này.
-- Có thể mở rộng sang SQLite nếu cần truy vấn phức tạp.
-
-### 2.3. Hiển thị bản đồ ngoại tuyến (offline)
-- Backend phục vụ giao diện web qua Flask.
-- Bản đồ sử dụng thư viện **Leaflet** (đã tải về local, không dùng CDN).
-- Nền bản đồ là các **tile raster (PNG)** được tải trước bằng Mobile Atlas Creator cho khu vực demo.
-- Cấu trúc thư mục tile: `tiles/{z}/{x}/{y}.png`
-
-#### Marker và màu sắc:
-| Mức | Màu sắc | Ý nghĩa |
-|-----|---------|---------|
-| 0   | Xanh dương (#3388ff) | Log hành trình thường |
-| 2   | Đỏ (#ff0000) | Cảnh báo nguy hiểm |
-
-- Marker có popup hiển thị: thời gian, tọa độ, độ cao, mức cảnh báo.
-- Các điểm log thường được nối với nhau bằng **polyline** để tạo thành đường đi.
-
-### 2.4. Cập nhật thời gian thực
-- Giao diện web gọi API `/events` mỗi 3-5 giây để lấy dữ liệu mới.
-- Sử dụng AJAX polling (có thể nâng cấp lên WebSocket sau).
-- Chỉ hiển thị các sự kiện mới mà không cần tải lại trang.
-
-## 3. Thành phần Backend chi tiết
-
-### 3.1. Python Script
-- Đọc Serial bằng thư viện `pyserial`.
-- Phân tích gói tin, tạo object `event`.
-- Ghi vào `log.csv`, đồng thời lưu trong RAM (list) để phục vụ API.
-- Chạy trong luồng riêng (thread) cùng Flask.
-
-### 3.2. Flask Web Server
-- **Route `/`**: trả về file `map.html` (giao diện bản đồ).
-- **Route `/events`**: trả về JSON danh sách các event mới nhất (tối đa 100-200 bản ghi).
-- Phục vụ thư mục `tiles/` và thư viện Leaflet như static files.
-
-### 3.3. Giao diện HTML/JS (map.html)
-- Sử dụng Leaflet API để khởi tạo bản đồ.
-- Tile layer trỏ tới `tiles/{z}/{x}/{y}.png`.
-- Hàm `fetchEvents()` gọi API, vẽ marker và polyline.
-- Tự động gọi lại bằng `setInterval()`.
-
-## 4. Cấu trúc thư mục dự kiến
-project/
-├── server.py # Backend chính (Python + Flask)
-├── log.csv # File log (tự động tạo)
+## Cấu trúc thư mục
+lora_gps_backend/
+├── server.py              # Backend chính (Flask + Serial reader)
+├── requirements.txt       # Thư viện Python cần cài
+├── log.csv                # File log tự động tạo khi chạy
 ├── static/
-│ ├── leaflet.js # Thư viện Leaflet (tải về)
-│ ├── leaflet.css
-│ └── map.html # Giao diện bản đồ
-└── tiles/ # Tile bản đồ offline
-└── ...
+│   ├── map.html           # Giao diện bản đồ
+│   ├── leaflet.js         # ← Tải về đặt vào đây (offline)
+│   └── leaflet.css        # ← Tải về đặt vào đây (offline)
+└── tiles/                 # Tile bản đồ offline (tuỳ chọn)
+└── {z}/{x}/{y}.png
 
-text
+---
 
-## 5. Luồng dữ liệu tổng thể
-1. Node phát gửi `"2,21.012345,105.812345,15.0"` qua LoRa.
-2. Gateway thu nhận, in ra Serial.
-3. Python đọc Serial → phân tích → ghi `log.csv` + lưu vào `events[]`.
-4. Trình duyệt gọi `/events` → nhận JSON → cập nhật marker đỏ trên bản đồ.
-5. Bản đồ hiển thị vị trí cảnh báo, popup chi tiết, đường đi lịch sử.
+## ⚙️ Yêu cầu phần mềm
 
-## 6. Yêu cầu phi chức năng
-- **Hoạt động hoàn toàn offline** (không phụ thuộc Internet).
-- **Chi phí thấp**: dùng laptop thông thường, không cần server cloud.
-- **Dễ triển khai**: chỉ cần Python 3 và vài thư viện (`pyserial`, `flask`).
-- **Khả năng mở rộng**: có thể thêm nhiều node phát, đổi sang database SQLite, thêm WebSocket.
+- Python 3.8 trở lên
+- Thư viện: `flask`, `pyserial`
+- Trình duyệt: Chrome, Firefox, Edge (bất kỳ)
+
+---
+
+## 🚀 Hướng dẫn cài đặt & chạy
+
+### Bước 1 — Cài thư viện Python
+
+```bash
+pip install flask pyserial
+```
+
+### Bước 2 — Nạp firmware lên phần cứng
+
+Dùng **Arduino IDE** nạp:
+- `NODE_LoRa_GPS.ino` → ESP32 Node (gắn GPS NEO-M8U)
+- `GATEWAY_LoRa.ino` → ESP32 Gateway (cắm USB vào laptop)
+
+>  Cả Node và Gateway phải dùng **cùng thông số LoRa**: SF9, BW 125kHz, CR 4/7, SyncWord 0xF3
+
+### Bước 3 — Xác định cổng COM của Gateway
+
+- **Windows**: Mở `Device Manager` → `Ports (COM & LPT)` → tìm cổng của ESP32 (ví dụ: `COM11`)
+- **Linux/Mac**: Chạy `ls /dev/ttyUSB*` hoặc `ls /dev/ttyACM*`
+
+>  **Đóng Serial Monitor của Arduino IDE trước khi chạy Python** — hai chương trình không thể dùng cùng một cổng COM.
+
+### Bước 4 — Chạy backend
+
+**Windows (thay COM11 bằng cổng của bạn):**
+```bash
+python server.py --port COM11
+```
+
+**Linux / Mac:**
+```bash
+python server.py --port /dev/ttyUSB0
+```
+
+**Chế độ demo (không cần phần cứng, để test giao diện):**
+```bash
+python server.py --demo
+```
+
+### Bước 5 — Mở bản đồ
+
+Mở trình duyệt và truy cập:
+http://localhost:5000
+
+---
+
+## 🗺️ Hướng dẫn sử dụng giao diện
+
+### Thanh sidebar trái
+
+| Khu vực | Chức năng |
+|---------|-----------|
+| **Tổng gói** | Tổng số gói LoRa đã nhận |
+| **GPS lock** | Số gói có tọa độ hợp lệ |
+| **Mất tín hiệu** | Số gói GPS chưa lock vệ tinh |
+| **Vệ tinh TB** | Số vệ tinh trung bình |
+| **Gói mới nhất** | Chi tiết gói vừa nhận: tọa độ, tốc độ, RSSI, SNR |
+| **Lịch sử** | Danh sách tất cả gói, nhấn để zoom tới vị trí đó |
+
+### Nút điều khiển
+
+| Nút | Chức năng |
+|-----|-----------|
+| 📍 **Theo dõi** | Bản đồ tự động pan theo vị trí mới nhất |
+| 〰 **Đường đi** | Hiện/ẩn đường nối các điểm GPS |
+| 🗑 **Xóa** | Xóa tất cả điểm trên bản đồ (không xóa log.csv) |
+
+### Marker trên bản đồ
+
+| Màu | Ý nghĩa |
+|-----|---------|
+| 🔵 Xanh (nhỏ) | Điểm GPS hợp lệ — lịch sử |
+| 🔵 Xanh (lớn, có chấm trắng) | Điểm mới nhất |
+| 🔴 Đỏ | GPS chưa lock vệ tinh |
+
+Nhấn vào bất kỳ marker để xem popup chi tiết: thời gian, tọa độ, tốc độ, RSSI, SNR, số vệ tinh.
+
+### Overlay góc phải bản đồ
+
+Hiển thị thời gian thực: RSSI (dBm), SNR (dB), tốc độ di chuyển (km/h) của gói mới nhất.
+
+---
+
+## Dữ liệu & Log
+
+### File log.csv
+
+Mỗi gói nhận được ghi tự động vào `log.csv`:
+timestamp,packet_id,valid,latitude,longitude,speed_kmh,satellites,rssi,snr
+2025-01-15 14:30:00,42,1,21.028500,105.854200,12.3,8,-85,6.5
+
+Tải file log tại: `http://localhost:5000/log`
+
+### Định dạng gói tin từ Gateway
+
+Backend tự động parse output Serial của Gateway:
+┌─── Gói #42 ───────────────────
+│ RSSI : -85 dBm  |  SNR: 6.5 dB
+│ GPS  : 21.028500, 105.854200
+│ Speed: 12.3 km/h  |  Vệ tinh: 8
+│ Link : Tốt
+└───────────────────────────────────
+
+---
+
+## 🔌 API Endpoints
+
+| Endpoint | Mô tả |
+|----------|-------|
+| `GET /` | Giao diện bản đồ |
+| `GET /events` | JSON danh sách event (tối đa 200 bản ghi) |
+| `GET /stats` | JSON thống kê nhanh |
+| `GET /log` | Tải file log.csv |
+| `GET /tiles/{z}/{x}/{y}.png` | Phục vụ tile bản đồ offline |
+
+---
+
+## Cấu hình bản đồ
+
+Mặc định dùng **Google Maps tile** (tiếng Việt, tên địa danh Việt Nam):
+```javascript
+"https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=vi"
+```
+
+### Dùng tile offline (không cần Internet)
+
+1. Tải tile bằng **Mobile Atlas Creator (MOBAC)**
+2. Chọn nguồn OpenStreetMap, chọn khu vực, xuất định dạng thư mục
+3. Đặt vào thư mục `tiles/` theo cấu trúc `tiles/{z}/{x}/{y}.png`
+
+---
+
+##  Xử lý lỗi thường gặp
+
+| Lỗi | Nguyên nhân | Giải pháp |
+|-----|------------|-----------|
+| `PermissionError: Access is denied` | Arduino IDE đang chiếm cổng COM | Đóng Serial Monitor của Arduino IDE rồi chạy lại |
+| `could not open port 'COMx'` | Sai cổng hoặc ESP32 chưa cắm | Kiểm tra lại Device Manager |
+| Bản đồ trắng / không hiện | Không có Internet và chưa có tile offline | Kiểm tra kết nối mạng hoặc chuẩn bị tile offline |
+| Không thấy dữ liệu trên bản đồ | Gateway chưa nhận được gói LoRa | Kiểm tra Node có đang phát, khoảng cách, anten |
+| `ModuleNotFoundError` | Chưa cài thư viện | Chạy `pip install flask pyserial` |
+| GPS mãi không lock | Node đặt trong nhà | Đưa Node ra gần cửa sổ hoặc ngoài trời |
+
+---
+
+##  Thông số LoRa (bắt buộc khớp giữa Node và Gateway)
+
+| Thông số | Giá trị |
+|----------|---------|
+| Tần số | 433 MHz |
+| Spreading Factor | SF9 |
+| Bandwidth | 125 kHz |
+| Coding Rate | 4/7 |
+| Sync Word | 0xF3 |
+| CRC | Bật |
+| Baud Serial | 115200 |
